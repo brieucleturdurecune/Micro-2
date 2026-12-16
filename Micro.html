@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#ff5b0a">
+<title>Micro</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden}
+body{background:#ff5b0a;color:#160a02;font-family:"Avenir Next",-apple-system,sans-serif;font-weight:600;display:flex;flex-direction:column;max-width:420px;margin:auto;padding:calc(env(safe-area-inset-top) + 20px) 24px calc(env(safe-area-inset-bottom) + 24px);gap:24px;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#scene{flex:1;display:grid;place-items:center;min-height:0}
+#scene div{grid-area:1/1;border-radius:50%;transition:transform .1s}
+.a{width:min(78vw,320px,40vh);aspect-ratio:1;background:#ffffff24;transform:scale(calc(1 + var(--n,0)*.35))}
+.b{width:min(58vw,240px,30vh);aspect-ratio:1;background:#ffffff40;transform:scale(calc(1 + var(--n,0)*.55))}
+.c{width:min(38vw,160px,20vh);aspect-ratio:1;background:#fff;display:grid;place-items:center}
+.c svg{width:42%;fill:none;stroke:#160a02;stroke-width:2;stroke-linecap:round}
+#etat{text-align:center;min-height:2.8em;line-height:1.4}
+.vol{display:flex;align-items:center;gap:14px}
+input{flex:1;height:32px;accent-color:#160a02}
+#rail{position:relative;height:88px;flex:none;border-radius:44px;background:#160a02;color:#fff;touch-action:none}
+#aide{position:absolute;inset:0;display:flex;align-items:center;justify-content:flex-end;padding-right:24px;opacity:.7;font-size:.95rem}
+#bouton{position:absolute;left:6px;top:6px;width:132px;height:76px;border:0;border-radius:38px;background:#fff;color:#160a02;font:700 1.25rem "Avenir Next",-apple-system,sans-serif;touch-action:none;transition:transform .2s}
+#bouton.glisse{transition:none}
+.direct #bouton{background:#ff5b0a;color:#160a02}
+button:focus-visible,input:focus-visible{outline:3px solid #fff;outline-offset:3px}
+</style>
+</head>
+<body>
+<div id="scene" aria-hidden="true"><div class="a"></div><div class="b"></div><div class="c"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg></div></div>
+<p id="etat" role="status">Connectez l’enceinte en Bluetooth</p>
+<label class="vol">Volume<input id="vol" type="range" min="0" max="250" value="80"></label>
+<div id="rail"><span id="aide">Glisser ››</span><button id="bouton">Parler</button></div>
+<script>
+const $=id=>document.getElementById(id);
+const btn=$('bouton'),rail=$('rail'),etat=$('etat'),vol=$('vol');
+let ctx,flux,gain,image,pret,actif=false,bloque=false,depart=null;
+const course=()=>rail.clientWidth-btn.offsetWidth-12;
+
+window.onerror=m=>{etat.textContent='Erreur : '+m};
+function regler(){if(gain)gain.gain.value=actif?vol.value/100:0}
+vol.oninput=regler;
+
+function affiche(msg){
+  document.body.classList.toggle('direct',actif);
+  btn.textContent=bloque?'Couper':'Parler';
+  btn.style.transform=`translateX(${bloque?course():0}px)`;
+  $('aide').textContent=bloque?'':'Glisser ››';
+  etat.textContent=msg||(bloque?'Micro verrouillé. Touchez Couper pour arrêter.':actif?'En direct':'Maintenez pour parler');
+}
+
+async function init(){
+  if(navigator.audioSession)navigator.audioSession.type='play-and-record';
+  ctx=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});
+  flux=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+  const source=ctx.createMediaStreamSource(flux);
+  gain=ctx.createGain();regler();
+  const limite=ctx.createDynamicsCompressor();
+  limite.threshold.value=-12;limite.ratio.value=12;
+  const mesure=ctx.createAnalyser();mesure.fftSize=512;
+  source.connect(gain).connect(limite).connect(ctx.destination);
+  source.connect(mesure);
+  const d=new Uint8Array(mesure.fftSize);
+  (function boucle(){
+    mesure.getByteTimeDomainData(d);
+    let max=0;for(const v of d)max=Math.max(max,Math.abs(v-128)/128);
+    $('scene').style.setProperty('--n',actif?max:0);
+    image=requestAnimationFrame(boucle);
+  })();
+}
+
+function fermer(){
+  cancelAnimationFrame(image);
+  flux?.getTracks().forEach(t=>t.stop());
+  ctx?.close();ctx=flux=gain=pret=null;
+  actif=bloque=false;depart=null;
+  $('scene').style.setProperty('--n',0);
+}
+
+async function parler(){
+  actif=true;affiche();
+  try{
+    pret??=init();await pret;
+    await ctx.resume();regler();
+  }catch(e){const code=e.name;
+    fermer();affiche('Micro indisponible. Ouvrez en https dans Safari et autorisez le micro. ('+code+')');
+  }
+}
+function couper(){actif=bloque=false;regler();affiche()}
+
+btn.onpointerdown=e=>{
+  if(bloque){couper();return}
+  depart=e.clientX;btn.setPointerCapture(e.pointerId);btn.classList.add('glisse');parler();
+};
+btn.onpointermove=e=>{
+  if(depart===null)return;
+  const x=Math.max(0,Math.min(course(),e.clientX-depart));
+  btn.style.transform=`translateX(${x}px)`;
+  if(x>=course()*.85){bloque=true;depart=null;btn.classList.remove('glisse');navigator.vibrate?.(30);affiche()}
+};
+btn.onpointerup=btn.onpointercancel=()=>{
+  btn.classList.remove('glisse');
+  if(depart===null)return;
+  depart=null;couper();
+};
+btn.onclick=e=>{if(e.detail)return;if(bloque)couper();else{bloque=true;parler()}};
+btn.oncontextmenu=e=>e.preventDefault();
+document.addEventListener('visibilitychange',()=>{if(document.hidden){fermer();affiche()}});
+</script>
+</body>
+</html>
